@@ -199,6 +199,7 @@ const char* htmlPage = R"rawliteral(
       <a data-panel="email"><span class="ico">📧</span> <span>邮件通知</span></a>
       <a data-panel="push"><span class="ico">🔗</span> <span>推送通道</span></a>
       <a data-panel="admin"><span class="ico">👤</span> <span>管理员 &amp; 黑名单</span></a>
+      <a data-panel="operator"><span class="ico">📶</span> <span>选网配置</span></a>
       <div class="sidebar-divider"></div>
       <div class="sidebar-section-label">工具</div>
       <a data-panel="sendsms"><span class="ico">📤</span> <span>发送短信</span></a>
@@ -239,6 +240,14 @@ const char* htmlPage = R"rawliteral(
             <tr><td>推送通道</td><td id="cfgPush">%PUSH_COUNT% 个已启用</td></tr>
             <tr><td>管理员号码</td><td>%ADMIN_PHONE%</td></tr>
           </table>
+        </div>
+      </div>
+      <div class="card">
+        <div class="card-header">🔄 系统控制</div>
+        <div class="card-body">
+          <button class="btn btn-danger" onclick="systemRestart()">重启系统</button>
+          <p class="form-hint">重启整个设备（ESP32 + 模组），期间无法接收短信和访问网页，约需 1 分钟恢复</p>
+          <div class="result-box" id="sysRestartResult"></div>
         </div>
       </div>
     </div>
@@ -324,6 +333,19 @@ const char* htmlPage = R"rawliteral(
         </div>
       </div>
       <button type="submit" class="btn btn-primary btn-block btn-save">保存配置</button>
+      </form>
+    </div>
+
+    <!-- ===== Operator selection ===== -->
+    <div class="panel" id="panel-operator">
+      <h1 class="page-title">选网配置</h1>
+      <p class="page-subtitle">默认使用自动选择；手动模式按 PLMN 指定运营商</p>
+      <form action="/save" method="POST">
+        <div class="card"><div class="card-body">
+          <div class="form-group"><label class="form-label">选网模式</label><select class="form-input" name="operatorMode" id="operatorMode" onchange="toggleOperatorFields()"><option value="0"%OP_MODE_AUTO%>自动选择</option><option value="1"%OP_MODE_MANUAL%>手动指定</option></select></div>
+          <div id="manualOperatorFields"><div class="form-group"><label class="form-label">PLMN（MCC + MNC）</label><input class="form-input" name="operatorCode" value="%OPERATOR_CODE%" inputmode="numeric" pattern="[0-9]{5,6}" maxlength="6" placeholder="例如 46000"><p class="form-hint">按指定运营商接入 LTE 网络</p></div></div>
+        </div></div>
+        <button type="submit" class="btn btn-primary btn-block btn-save">保存并应用</button>
       </form>
     </div>
 
@@ -467,6 +489,18 @@ const char* htmlPage = R"rawliteral(
       var extra = document.getElementById('extra' + idx);
       var custom = document.getElementById('custom' + idx);
       var type = parseInt(sel.value);
+      // 按平台预填官方默认接口地址
+      // 替换规则：字段为空、或当前值恰好是某平台默认地址时才更新；用户手输的自定义地址不动
+      var urlInput = document.getElementById('url' + idx);
+      if (urlInput) {
+        var defUrls = {4:'https://oapi.dingtalk.com/robot/send',5:'http://www.pushplus.plus/send',8:'https://open.feishu.cn/open-apis/bot/v2/hook/',10:'https://api.telegram.org'};
+        var urlPhs = {1:'http://your-server.com/api',2:'https://api.day.app/你的Key（或自建服务器地址）',3:'http://your-server.com/api',6:'留空将自动用 SendKey 拼接官方接口',7:'http://your-server.com/api',9:'https://你的Gotify服务器地址'};
+        var cur = urlInput.value;
+        var isDefaultVal = false;
+        for (var k in defUrls) { if (defUrls[k] === cur) { isDefaultVal = true; break; } }
+        if ((!cur || isDefaultVal) && defUrls[type]) urlInput.value = defUrls[type];
+        urlInput.placeholder = urlPhs[type] || 'http://your-server.com/api 或 webhook地址';
+      }
       extra.style.display = 'none'; custom.style.display = 'none';
       document.getElementById('key1label' + idx).innerText = '参数 1';
       document.getElementById('key2label' + idx).innerText = '参数 2';
@@ -481,12 +515,18 @@ const char* htmlPage = R"rawliteral(
       else if (type == 5) { hint.innerHTML = 'PushPlus<br>填写 Token，URL 留空使用默认'; extra.style.display='block'; document.getElementById('key1label'+idx).innerText='Token'; document.getElementById('key1'+idx).placeholder='pushplus token'; if(kg)kg.style.display='block'; document.getElementById('key2label'+idx).innerText='发送渠道'; document.getElementById('key2'+idx).placeholder='wechat / extension / app'; }
       else if (type == 6) { hint.innerHTML = 'Server酱<br>填写 SendKey，URL 留空使用默认'; extra.style.display='block'; document.getElementById('key1label'+idx).innerText='SendKey'; document.getElementById('key1'+idx).placeholder='SCT...'; }
       else if (type == 7) { hint.innerHTML = '自定义模板<br>使用 {sender} {message} {timestamp} 占位符'; custom.style.display='block'; }
-      else if (type == 8) { hint.innerHTML = '飞书机器人<br>填写 Webhook 地址，签名验证需填 Secret'; extra.style.display='block'; document.getElementById('key1label'+idx).innerText='Secret（签名密钥，可选）'; document.getElementById('key1'+idx).placeholder='飞书签名密钥'; }
+      else if (type == 8) { hint.innerHTML = '飞书机器人<br>已预填官方地址，需在其末尾拼接你的 Hook Token；签名验证另填 Secret'; extra.style.display='block'; document.getElementById('key1label'+idx).innerText='Secret（签名密钥，可选）'; document.getElementById('key1'+idx).placeholder='飞书签名密钥'; }
       else if (type == 9) { hint.innerHTML = 'Gotify<br>填写服务器地址 + 应用 Token'; extra.style.display='block'; document.getElementById('key1label'+idx).innerText='Token（应用 Token）'; document.getElementById('key1'+idx).placeholder='A...'; }
       else if (type == 10) { hint.innerHTML = 'Telegram Bot<br>Chat ID（参数1）+ Bot Token（参数2）'; extra.style.display='block'; document.getElementById('key1label'+idx).innerText='Chat ID'; document.getElementById('key1'+idx).placeholder='123456789'; if(kg)kg.style.display='block'; document.getElementById('key2label'+idx).innerText='Bot Token'; document.getElementById('key2'+idx).placeholder='12345678:ABC...'; }
     }
+    function toggleOperatorFields() {
+      var mode = document.getElementById('operatorMode');
+      var fields = document.getElementById('manualOperatorFields');
+      if (mode && fields) fields.style.display = mode.value === '1' ? 'block' : 'none';
+    }
     document.addEventListener('DOMContentLoaded', function() {
       for (var i = 0; i < 5; i++) { toggleChannel(i); updateTypeHint(i); }
+      toggleOperatorFields();
     });
 
     // ---- Send SMS ----
@@ -513,6 +553,31 @@ const char* htmlPage = R"rawliteral(
         if(d.success){r.className='result-box result-success';r.innerHTML='Ping 成功 — '+d.message;}
         else{r.className='result-box result-error';r.innerHTML='Ping 失败 — '+d.message;}
       }).catch(function(e){b.disabled=false;b.textContent='Ping 8.8.8.8';r.className='result-box result-error';r.textContent='请求失败: '+e;});
+    }
+
+    // ---- System Control ----
+    var sysReloadTimer = null;
+    function scheduleSysReload(){
+      if (sysReloadTimer) return;
+      var left = 30, r = document.getElementById('sysRestartResult');
+      r.className = 'result-box result-success';
+      r.textContent = '系统重启中，' + left + ' 秒后自动刷新页面...';
+      sysReloadTimer = setInterval(function(){
+        left--;
+        if(left <= 0){ clearInterval(sysReloadTimer); location.reload(); }
+        else r.textContent = '系统重启中，' + left + ' 秒后自动刷新页面...';
+      }, 1000);
+    }
+    function systemRestart(){
+      if(!confirm('确定要重启整个系统吗？重启期间将无法接收短信和访问网页。'))return;
+      var r=document.getElementById('sysRestartResult');
+      r.className='result-box result-loading';r.textContent='正在发送重启请求...';
+      fetch('/system?action=restart').then(function(rr){return rr.json()}).then(function(d){
+        scheduleSysReload();
+      }).catch(function(e){
+        // 重启导致连接中断属正常现象
+        scheduleSysReload();
+      });
     }
 
     // ---- WiFi Control ----

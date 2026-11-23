@@ -96,6 +96,9 @@ checkAuth()               [web_handlers.cpp]
     GET  /flight   → handleFlightMode()  AT+CFUN 查询/切换飞行模式
     GET  /at       → handleATCommand()   透传 AT 指令到模组
     GET  /log      → handleLog()         返回环形缓冲区日志 (JSON 数组)
+    GET  /modem    → handleModem()       模组重启/信号/运营商/IMEI
+    GET  /wifi     → handleWifi()        WiFi 重启
+    GET  /system   → handleSystem()      整机重启 (ESP.restart)
 ```
 
 ### 日志系统架构
@@ -179,7 +182,7 @@ sendEmailNotification()   发送 "配置已更新" 邮件
 - **模组 AT 无响应**：重试（最多 10 次），LED 闪烁指示
 - **WiFi 连接失败**：阻塞等待，LED 闪烁
 - **NTP 同步失败**：记录日志，后续推送使用设备时间
-- **HTTP 推送失败**：记录错误码和响应内容，不重试（避免卡顿）
+- **HTTP 推送失败**：最多重试 3 次（退避 0.5s/1s）；4xx 配置类错误不重试；钉钉/飞书/PushPlus/Server酱/Telegram 额外校验响应体业务码
 - **PDU 解析失败**：记录日志，丢弃该条短信
 - **长短信超时**：强制转发已收到的分段（标记缺失段）
 - **配置无效**：每秒打印设备 IP 提示用户配置
